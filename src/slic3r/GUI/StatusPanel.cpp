@@ -124,6 +124,20 @@
 
 namespace Slic3r { namespace GUI {
 
+// CDS diagnostics: log UI-thread steps that take >= 150 ms (Device tab stall investigation).
+struct CdsStepTimer
+{
+    const char*                                  label;
+    const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    explicit CdsStepTimer(const char* l) : label(l) {}
+    ~CdsStepTimer()
+    {
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+        if (ms >= 150)
+            BOOST_LOG_TRIVIAL(warning) << "CDS step: " << label << " took " << ms << " ms";
+    }
+};
+
 #define TEMP_THRESHOLD_VAL 2
 #define TEMP_THRESHOLD_ALLOW_E_CTRL 170.0f
 
@@ -145,13 +159,13 @@ static const wxColour STATIC_BOX_LINE_COL = wxColour(238, 238, 238);
 static const wxColour BUTTON_NORMAL1_COL = wxColour(238, 238, 238);
 static const wxColour BUTTON_NORMAL2_COL = wxColour(206, 206, 206);
 static const wxColour BUTTON_PRESS_COL   = wxColour(172, 172, 172);
-static const wxColour BUTTON_HOVER_COL   = wxColour(0, 150, 136);
+static const wxColour BUTTON_HOVER_COL   = wxColour(200, 169, 110);
 
 static const wxColour DISCONNECT_TEXT_COL = wxColour(171, 172, 172);
 static const wxColour NORMAL_TEXT_COL     = wxColour(48,58,60);
 static const wxColour NORMAL_FAN_TEXT_COL = wxColour(107, 107, 107);
 static const wxColour WARNING_INFO_BG_COL = wxColour(255, 111, 0);
-static const wxColour STAGE_TEXT_COL      = wxColour(0, 150, 136);
+static const wxColour STAGE_TEXT_COL      = wxColour(160, 127, 63);
 
 static const wxColour GROUP_STATIC_LINE_COL = wxColour(206, 206, 206);
 
@@ -750,12 +764,12 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
     m_staticText_progress_percent = new wxStaticText(penel_text, wxID_ANY, "0", wxDefaultPosition, wxDefaultSize, 0);
     m_staticText_progress_percent->SetFont(::Label::Head_18);
     m_staticText_progress_percent->SetMaxSize(wxSize(-1, FromDIP(20)));
-    m_staticText_progress_percent->SetForegroundColour(wxColour(0, 150, 136));
+    m_staticText_progress_percent->SetForegroundColour(wxColour(160, 127, 63));
 
     m_staticText_progress_percent_icon = new wxStaticText(penel_text, wxID_ANY, "%", wxDefaultPosition, wxDefaultSize, 0);
     m_staticText_progress_percent_icon->SetFont(::Label::Body_11);
     m_staticText_progress_percent_icon->SetMaxSize(wxSize(-1, FromDIP(13)));
-    m_staticText_progress_percent_icon->SetForegroundColour(wxColour(0, 150, 136));
+    m_staticText_progress_percent_icon->SetForegroundColour(wxColour(160, 127, 63));
 
     sizer_percent->Add(m_staticText_progress_percent, 0, 0, 0);
 
@@ -1990,7 +2004,7 @@ wxBoxSizer *StatusBasePanel::create_misc_control(wxWindow *parent)
         StateColor(std::make_pair(DISCONNECT_TEXT_COL, (int)StateColor::Disabled), std::make_pair(NORMAL_FAN_TEXT_COL, (int)StateColor::Normal)));
 
     m_switch_fan->Bind(wxEVT_ENTER_WINDOW, [this](auto& e) {
-        m_fan_panel->SetBackgroundColor(wxColour(0, 150, 136));
+        m_fan_panel->SetBackgroundColor(wxColour(200, 169, 110));
         });
 
     m_switch_fan->Bind(wxEVT_LEAVE_WINDOW, [this, parent](auto& e) {
@@ -2238,7 +2252,7 @@ wxBoxSizer* StatusBasePanel::create_filament_group(wxWindow* parent)
 
     auto m_title_filament_loading = new Label(m_scale_panel, _L("Filament loading..."));
     m_title_filament_loading->SetBackgroundColour(*wxWHITE);
-    m_title_filament_loading->SetForegroundColour(wxColour(0, 137, 123));
+    m_title_filament_loading->SetForegroundColour(wxColour(179, 146, 87));
     m_title_filament_loading->SetFont(::Label::Body_14);
 
     m_img_filament_loading = new wxStaticBitmap(m_scale_panel, wxID_ANY, create_scaled_bitmap("filament_load_fold", this, 24), wxDefaultPosition, wxSize(FromDIP(24), FromDIP(24)), 0);
@@ -3012,7 +3026,7 @@ void StatusPanel::update(MachineObject *obj)
     }
 
     //m_project_task_panel->Freeze();
-    update_subtask(obj);
+    { CdsStepTimer t("update.update_subtask"); update_subtask(obj); }
     //m_project_task_panel->Thaw();
 
 #if !BBL_RELEASE_TO_PUBLIC
@@ -3033,10 +3047,13 @@ void StatusPanel::update(MachineObject *obj)
 #endif
 
     //m_machine_ctrl_panel->Freeze();
-    if (obj->is_in_printing() && !obj->can_resume()) {
-        show_printing_status(false, true);
-    } else {
-        show_printing_status();
+    {
+        CdsStepTimer t("update.show_printing_status");
+        if (obj->is_in_printing() && !obj->can_resume()) {
+            show_printing_status(false, true);
+        } else {
+            show_printing_status();
+        }
     }
 
     /*STUDIO-12573*/
@@ -3044,13 +3061,13 @@ void StatusPanel::update(MachineObject *obj)
         m_switch_lamp->Enable(false);
     }
 
-    update_temp_ctrl(obj);
-    update_misc_ctrl(obj);
+    { CdsStepTimer t("update.update_temp_ctrl"); update_temp_ctrl(obj); }
+    { CdsStepTimer t("update.update_misc_ctrl"); update_misc_ctrl(obj); }
 
-    update_ams(obj);
-    update_cali(obj);
+    { CdsStepTimer t("update.update_ams"); update_ams(obj); }
+    { CdsStepTimer t("update.update_cali"); update_cali(obj); }
 
-    update_rack(obj);
+    { CdsStepTimer t("update.update_rack"); update_rack(obj); }
 
     if (obj) {
         //nozzle ui
@@ -3125,7 +3142,7 @@ void StatusPanel::update(MachineObject *obj)
         update_error_message();
     }
 
-    update_camera_state(obj);
+    { CdsStepTimer t("update.update_camera_state"); update_camera_state(obj); }
 
     //m_machine_ctrl_panel->Thaw();
 }
@@ -3540,6 +3557,7 @@ void StatusPanel::update_ams(MachineObject *obj)
         cali_info.nozzle_diameter        = obj->GetExtderSystem()->GetNozzleDiameter(0);
         cali_info.use_extruder_id        = false;
         cali_info.use_nozzle_volume_type = false;
+        CdsStepTimer t("update_ams.emit_get_PA_calib_infos");
         CalibUtils::emit_get_PA_calib_infos(cali_info);
     }
 
@@ -3547,6 +3565,7 @@ void StatusPanel::update_ams(MachineObject *obj)
     bool     is_support_filament_backup = obj->is_support_filament_backup;
 
     if (obj && (obj->is_lan_mode_printer() || obj->is_security_control_ready())) {
+        CdsStepTimer t("update_ams.check_ams_filament_valid");
         obj->check_ams_filament_valid();
     }
 
@@ -3584,7 +3603,7 @@ void StatusPanel::update_ams(MachineObject *obj)
     }
 
     //if (is_support_virtual_tray) m_ams_control->update_vams_kn_value(obj->vt_slot[0], obj);
-    if (m_filament_setting_dlg) m_filament_setting_dlg->update();
+    if (m_filament_setting_dlg) { CdsStepTimer t("update_ams.filament_setting_dlg_update"); m_filament_setting_dlg->update(); }
 
 
     std::vector<AMSinfo> ams_info;
@@ -3607,8 +3626,8 @@ void StatusPanel::update_ams(MachineObject *obj)
     }
 
     // must select a current can
-    m_ams_control->UpdateAms(obj->get_printer_series_str(), obj->printer_type, ams_info, ext_info, *obj->GetExtderSystem(), obj->get_dev_id(), obj, false);
-    m_ams_control->UpdateAmsDryControl(obj);
+    { CdsStepTimer t("update_ams.UpdateAms"); m_ams_control->UpdateAms(obj->get_printer_series_str(), obj->printer_type, ams_info, ext_info, *obj->GetExtderSystem(), obj->get_dev_id(), obj, false); }
+    { CdsStepTimer t("update_ams.UpdateAmsDryControl"); m_ams_control->UpdateAmsDryControl(obj); }
 
     last_tray_exist_bits  = obj->tray_exist_bits;
     last_ams_exist_bits   = obj->ams_exist_bits;
@@ -3645,6 +3664,7 @@ void StatusPanel::update_ams(MachineObject *obj)
     //    m_ams_control->SetExtruder(obj->is_filament_at_extruder(), obj->m_extder_data.extders[MAIN_NOZZLE_ID].snow.ams_id, obj->m_extder_data.extders[MAIN_NOZZLE_ID].snow.slot_id);
     //} else {
         /*right*/
+    CdsStepTimer cds_extruder_timer("update_ams.extruder_steps");
     if (obj->GetExtderSystem()->GetTotalExtderCount() > 0) {
         auto ext = obj->GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID);
         if (ext->HasFilamentInExt()) {
@@ -3674,7 +3694,7 @@ void StatusPanel::update_ams(MachineObject *obj)
         m_ams_control->SetExtruder(ext->HasFilamentInExt(), DEPUTY_EXTRUDER_ID, ext->GetSlotNow().ams_id, ext->GetSlotNow().slot_id);
     }
 
-    update_filament_loading_panel(obj);
+    { CdsStepTimer t("update_ams.update_filament_loading_panel"); update_filament_loading_panel(obj); }
 
 
     const auto& amslist = obj->GetFilaSystem()->GetAmsList();
@@ -3711,7 +3731,7 @@ void StatusPanel::update_ams(MachineObject *obj)
         } catch (...) {}
     }
 
-    update_ams_control_state(curr_ams_id, curr_can_id);
+    { CdsStepTimer t("update_ams.update_ams_control_state"); update_ams_control_state(curr_ams_id, curr_can_id); }
 }
 
 
@@ -3852,29 +3872,11 @@ void StatusPanel::update_basic_print_data(bool def)
 
 void StatusPanel::update_model_info()
 {
-    auto get_subtask_fn = [this](BBLModelTask* subtask) {
-        CallAfter([this, subtask]() {
-            if (obj && obj->subtask_id_ == subtask->task_id) {
-                obj->set_modeltask(subtask);
-            }
-        });
-    };
-
-
-    if (wxGetApp().getAgent() && obj) {
-        BBLSubTask* curr_task = obj->get_subtask();
-        if (curr_task) {
-            BBLModelTask* curr_model_task = obj->get_modeltask();
-            if (!curr_model_task && !request_model_info_flag) {
-                curr_model_task = new BBLModelTask();
-                curr_model_task->task_id = curr_task->task_id;
-                request_model_info_flag = true;
-                if (!curr_model_task->task_id.empty() && curr_model_task->task_id.compare("0") != 0) {
-                    wxGetApp().getAgent()->get_subtask(curr_model_task, get_subtask_fn, wxGetApp().get_printer_cloud_provider());
-                }
-            }
-        }
-    }
+    // The model-mall details (rating, instance id) used to be fetched here with get_subtask. With the Linux
+    // runtime that call takes seconds and the runtime host restarts right after it, so the next plug-in call on
+    // the UI thread paid a full restart (~7 s). Monitoring does not need the result, so it is not requested.
+    if (wxGetApp().getAgent() && obj && obj->get_subtask() && !obj->get_modeltask() && !request_model_info_flag)
+        request_model_info_flag = true;
 }
 
 void StatusPanel::update_subtask(MachineObject *obj)
@@ -3938,9 +3940,9 @@ void StatusPanel::update_subtask(MachineObject *obj)
 
     m_project_task_panel->show_layers_num(obj->is_support_layer_num);
 
-    update_model_info();
-    update_partskip_button(obj);
-    update_printer_parts_options(obj);
+    { CdsStepTimer t("update_subtask.update_model_info"); update_model_info(); }
+    { CdsStepTimer t("update_subtask.update_partskip_button"); update_partskip_button(obj); }
+    { CdsStepTimer t("update_subtask.update_printer_parts_options"); update_printer_parts_options(obj); }
 
     if (obj->is_system_printing() || obj->is_in_calibration()) {
         reset_printing_values();
@@ -4070,7 +4072,7 @@ void StatusPanel::update_subtask(MachineObject *obj)
             update_sdcard_subtask(obj);
         } else {
             update_basic_print_data(true);
-            update_cloud_subtask(obj);
+            { CdsStepTimer t("update_subtask.update_cloud_subtask"); update_cloud_subtask(obj); }
         }
     } else {
         reset_printing_values();
@@ -4109,10 +4111,10 @@ void StatusPanel::update_cloud_subtask(MachineObject *obj)
     if (!obj->subtask_) return;
 
     if (is_task_changed(obj)) {
-        obj->set_modeltask(nullptr);
-        obj->free_slice_info();
-        reset_printing_values();
         BOOST_LOG_TRIVIAL(info) << "monitor: change to sub task id = " << obj->subtask_->task_id;
+        { CdsStepTimer t("cloud_subtask.set_modeltask"); obj->set_modeltask(nullptr); }
+        { CdsStepTimer t("cloud_subtask.free_slice_info"); obj->free_slice_info(); }
+        { CdsStepTimer t("cloud_subtask.reset_printing_values"); reset_printing_values(); }
         if (web_request.IsOk() && web_request.GetState() == wxWebRequest::State_Active) {
             BOOST_LOG_TRIVIAL(info) << "web_request: cancelled";
             web_request.Cancel();
@@ -4124,6 +4126,7 @@ void StatusPanel::update_cloud_subtask(MachineObject *obj)
         update_calib_bitmap();
         if (obj->slice_info) {
             m_request_url = wxString(obj->slice_info->thumbnail_url);
+            CdsStepTimer t("cloud_subtask.load_thumbnail_from_url");
             load_thumbnail_from_url(m_request_url, obj);
         }
     }
@@ -4152,6 +4155,7 @@ bool StatusPanel::load_thumbnail_from_url(const wxString &url, MachineObject *ob
         BOOST_LOG_TRIVIAL(trace) << "web_request: use cache image";
     } else {
         m_request_url = url;
+        CdsStepTimer cds_web_timer("load_thumbnail.wxWebSession_CreateRequest_Start");
         web_request = wxWebSession::GetDefault().CreateRequest(this, m_request_url);
         BOOST_LOG_TRIVIAL(trace) << "monitor: start request thumbnail, url = " << m_request_url;
         web_request.Start();
@@ -5854,7 +5858,7 @@ std::pair<wxStaticBitmap *, ScoreDialog::ImageMsg> ScoreDialog::create_oss_thumb
 
     Slic3r::Http http   = Slic3r::Http::get(oss_path);
     std::string  suffix = oss_path.substr(oss_path.find_last_of(".") + 1);
-    http.header("accept", "image/" + suffix) //"image/" + suffix
+    http.via_linux_runtime().header("accept", "image/" + suffix) //"image/" + suffix
         .header("Accept-Encoding", "gzip")
         .on_complete([this, imageCtrl, time = std::weak_ptr<int>(m_tocken)](std::string body, unsigned int status) {
             if (time.expired()) return;
